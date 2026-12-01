@@ -52,6 +52,7 @@ from vllm.models.common.ops.sequence_parallel import (
 from vllm.sequence import IntermediateTensors
 
 from ..common.hyperconnection import is_hc_sequence_parallel_enabled
+from . import abliteration
 from .hyperconnection import GatedResidual, HyperConnectionConfig
 from .low_latency_gemm import enable_qwen4_exp_low_latency_gemm
 from .model import (
@@ -191,6 +192,7 @@ class Qwen4ExpMultiTokenPredictor(nn.Module):
         self.hc_count = config.hc_count
 
         self.embed_tokens = VocabParallelEmbedding(self.vocab_size, self.hidden_size)
+        abliteration.register(self, self.hidden_size, model_config.dtype)
         draft_vllm_config = _make_draft_vllm_config(
             vllm_config,
             self.mtp_start_layer_idx,
@@ -280,7 +282,9 @@ class Qwen4ExpMultiTokenPredictor(nn.Module):
             buffer[:num_rows].copy_(selected)
 
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
-        return self.embed_tokens(input_ids)
+        return abliteration.project_(
+            self.embed_tokens(input_ids), self._abliteration_r
+        )
 
     def forward(
         self,

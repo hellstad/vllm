@@ -35,6 +35,7 @@ from vllm.v1.attention.backends.short_conv_attn import (
 from vllm.v1.kv_cache_interface import KVCacheSpec, MambaSpec
 
 from ..common.ops.ple import ple_conv, ple_gate
+from . import abliteration
 from .ngram_embedding import Qwen4ExpNGramEmbedding
 
 
@@ -128,6 +129,7 @@ class Qwen4ExpPLELayer(nn.Module, MambaBase):
             prefix=f"{prefix}.kv_proj",
             disable_tp=True,
         )
+        abliteration.register(self, self.hidden_size, model_config.dtype)
         norm_args = (
             self.hc_hidden_size,
             config.rms_norm_eps,
@@ -462,6 +464,8 @@ class Qwen4ExpPLELayer(nn.Module, MambaBase):
         embeddings = self._dequantize_embeddings(embeddings, hidden_states.dtype)
         kv, _ = self.kv_proj(embeddings)
         key, value = kv.split(self.kv_proj.output_sizes, dim=-1)
+        # The release edited ple.value_proj; kv_proj's second half is that projection.
+        abliteration.project_(value, self._abliteration_r)
         gated_output, conv_input = ple_gate(
             key,
             value,

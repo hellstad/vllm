@@ -82,6 +82,7 @@ from vllm.v1.attention.backends.registry import MambaAttentionBackendEnum
 from vllm.v1.kv_cache_interface import MambaSpec
 
 from ..common.hyperconnection import is_hc_sequence_parallel_enabled
+from . import abliteration
 from .hyperconnection import GatedResidual, HyperConnectionConfig
 from .low_latency_gemm import enable_qwen4_exp_low_latency_gemm
 from .ops.cute_dsl.hc_down_silu import request_hc_down_silu_warmup
@@ -276,6 +277,7 @@ class Qwen4ExpDecoderLayer(nn.Module):
             hc_config,
             prefix=maybe_prefix(prefix, "mlp_hyper_connection"),
         )
+        abliteration.register(self, config.hidden_size, vllm_config.model_config.dtype)
 
     def forward(
         self,
@@ -329,6 +331,7 @@ class Qwen4ExpDecoderLayer(nn.Module):
             )
         else:
             raise ValueError("Invalid layer_type")
+        abliteration.project_(attn_out, self._abliteration_r)
 
         mlp_hc = self.mlp_hyper_connection
         if self.use_hc_sequence_parallel:
@@ -350,6 +353,7 @@ class Qwen4ExpDecoderLayer(nn.Module):
                 mlp_out = (
                     sp_reduce_scatter(mlp_out) if reduce_output else sp_shard(mlp_out)
                 )
+        abliteration.project_(mlp_out, self._abliteration_r)
         return hidden_states, mlp_out, injection
 
 
@@ -432,6 +436,7 @@ class Qwen4ExpModel(nn.Module):
             )
         else:
             self.embed_tokens = PPMissingLayer()
+        abliteration.register(self, config.hidden_size, vllm_config.model_config.dtype)
 
         def get_layer(prefix: str) -> Qwen4ExpDecoderLayer:
             layer_idx = extract_layer_index(prefix)
@@ -493,7 +498,9 @@ class Qwen4ExpModel(nn.Module):
             self._mtp_hidden_buffer = None
 
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
-        return self.embed_tokens(input_ids)
+        return abliteration.project_(
+            self.embed_tokens(input_ids), self._abliteration_r
+        )
 
     @staticmethod
     def _start_layer_ple_prefetch(
